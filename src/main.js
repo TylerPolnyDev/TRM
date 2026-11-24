@@ -24,9 +24,10 @@ if (!region || !mapName || !userPoolId || !clientId || !identityPoolId) {
 if (!apiBaseUrl) {
     console.warn("VITE_API_BASE_URL is not set in .env; area insights API requests will not run.");
 }
+
 // Configure Amplify Auth
 Amplify.configure({
-    Auth:{
+    Auth: {
         Cognito: {
             userPoolId: userPoolId,
             userPoolClientId: clientId,
@@ -54,6 +55,50 @@ const weatherContentEl = document.getElementById('weather-content');
 const gasContentEl = document.getElementById('gas-content');
 const crimeContentEl = document.getElementById('crime-content');
 
+const PADD_DISPLAY_NAMES = {
+    "padd 1": "East Coast Region",
+    "padd 1a": "New England Region",
+    "padd 1b": "Central Atlantic Region",
+    "padd 1c": "Lower Atlantic Region",
+    "padd 2": "Midwest Region",
+    "padd 3": "Gulf Coast Region",
+    "padd 4": "Rocky Mountain Region",
+    "padd 5": "West Coast Region",
+    "padd 5 except california": "West Coast (Except California) Region",
+    "r10": "East Coast Region",
+    "r1x": "New England Region",
+    "r1y": "Central Atlantic Region",
+    "r1z": "Lower Atlantic Region",
+    "r20": "Midwest Region",
+    "r30": "Gulf Coast Region",
+    "r40": "Rocky Mountain Region",
+    "r50": "West Coast Region",
+    "r5xca": "West Coast (Except California) Region",
+    "u.s.": "U.S. Average",
+    "nus": "U.S. Average",
+};
+
+function formatGasAreaLabel(gasPrice, fallbackRegion) {
+    if (!gasPrice) return fallbackRegion || "U.S. Average";
+
+    const rawArea = String(gasPrice.area || "").trim();
+    const rawDuoarea = String(gasPrice.duoarea || "").trim();
+
+    const byArea = PADD_DISPLAY_NAMES[rawArea.toLowerCase()];
+    if (byArea) return byArea;
+
+    const byCode = PADD_DISPLAY_NAMES[rawDuoarea.toLowerCase()];
+    if (byCode) return byCode;
+
+    if (rawArea && rawArea === rawArea.toUpperCase()) {
+        return rawArea
+            .toLowerCase()
+            .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+
+    return rawArea || fallbackRegion || "U.S. Average";
+}
+
 function setInsightsLoading(locationLabel) {
     if (areaStatusEl) {
         areaStatusEl.textContent = `Loading area insights for ${locationLabel}...`;
@@ -63,6 +108,7 @@ function setInsightsLoading(locationLabel) {
     gasContentEl.textContent = "Loading...";
     crimeContentEl.textContent = "Loading...";
 }
+
 function setInsightsError(message) {
     if (areaStatusEl) {
         areaStatusEl.textContent = message;
@@ -125,7 +171,8 @@ function renderInsights(data) {
 
     const gas = data.gasPrice || {};
     if (gas.averageRegularUsd !== null && gas.averageRegularUsd !== undefined) {
-        gasContentEl.textContent = `$${Number(gas.averageRegularUsd).toFixed(2)} / gal (${gas.area || data.region || "Area"})`;
+        const areaLabel = formatGasAreaLabel(gas, data.region);
+        gasContentEl.textContent = `$${Number(gas.averageRegularUsd).toFixed(2)} / gal (${areaLabel})`;
     } else {
         gasContentEl.textContent = gas.note || "No gas price data available yet.";
     }
@@ -137,13 +184,20 @@ function renderInsights(data) {
         crimeContentEl.textContent = crime.note || "No crime rate data available yet.";
     }
 }
-async function fetchAreaInsights(lat, lng, regionLabel, idToken) {
+
+async function fetchAreaInsights(lat, lng, regionLabel, idToken, cityLabel = "", stateLabel = "") {
     if (!apiBaseUrl) {
         setInsightsError("Missing VITE_API_BASE_URL in .env.");
         return;
     }
 
-    const url = `${apiBaseUrl}/insights?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&region=${encodeURIComponent(regionLabel)}`;
+    const url =
+        `${apiBaseUrl}/insights?lat=${encodeURIComponent(lat)}` +
+        `&lng=${encodeURIComponent(lng)}` +
+        `&region=${encodeURIComponent(regionLabel)}` +
+        `&city=${encodeURIComponent(cityLabel)}` +
+        `&state=${encodeURIComponent(stateLabel)}`;
+
     const headers = {};
     if (idToken) {
         headers.Authorization = `Bearer ${idToken}`;
@@ -203,8 +257,8 @@ authForm.addEventListener('submit', async (e) => {
 });
 
 // Handles action for sign-up button clicked by user
-signupBtn.addEventListener('click', async ()=> {
-    try{
+signupBtn.addEventListener('click', async () => {
+    try {
         await signUp({
             username: emailInput.value,
             password: passwordInput.value,
@@ -216,7 +270,7 @@ signupBtn.addEventListener('click', async ()=> {
         confirmationCodeInput.style.display = "block";
         confirmBtn.style.display = 'inline-block';
         returnMessage.style.display = "block";
-        returnBtn.style.display ="inline-block";
+        returnBtn.style.display = "inline-block";
         signupBtn.style.display = 'none';
         signinBtn.style.display = 'none';
     } catch (err) {
@@ -225,15 +279,14 @@ signupBtn.addEventListener('click', async ()=> {
 });
 
 // Handles action for returnBtn clicked
-returnBtn.addEventListener('click', async() => {
+returnBtn.addEventListener('click', async () => {
     confirmationCodeInput.style.display = "none";
     confirmBtn.style.display = 'none';
     returnMessage.style.display = "none";
-    returnBtn.style.display ="none";
+    returnBtn.style.display = "none";
     signupBtn.style.display = 'inline-block';
     signinBtn.style.display = 'inline-block';
     authMessage.textContent = '';
-
 });
 
 // Handles action for confirm button clicked by user
@@ -247,12 +300,11 @@ confirmBtn.addEventListener('click', async () => {
 
         // Update UI to show standard sign-in view
         confirmationCodeInput.style.display = "none";
-        confirmBtn.style.display = "none";
+        confirmBtn.style.display = 'none';
         signupBtn.style.display = 'inline-block';
         signinBtn.style.display = 'inline-block';
         returnMessage.style.display = "none";
         returnBtn.style.display = "none";
-
     } catch (e) {
         authMessage.textContent = e.message;
     }
@@ -303,6 +355,8 @@ async function initMap() {
 
         let locationName = "Selected Location";
         let regionLabel = "";
+        let cityLabel = "";
+        let stateLabel = "";
 
         try {
             const command = new SearchPlaceIndexForPositionCommand({
@@ -313,9 +367,20 @@ async function initMap() {
 
             const response = await locationClient.send(command);
             const place = response.Results?.[0]?.Place;
+            console.log("Amazon Location Place:", {
+                label: place?.Label,
+                municipality: place?.Municipality,
+                region: place?.Region,
+                subRegion: place?.SubRegion,
+                country: place?.Country,
+            });
             if (place) {
                 locationName = place.Label || locationName;
-                regionLabel = place.Region || place.Municipality || place.Label || "";
+                cityLabel = place.Municipality || "";
+                stateLabel = place.Region || "";
+                regionLabel = cityLabel && stateLabel
+                    ? `${cityLabel}, ${stateLabel}`
+                    : (stateLabel || cityLabel || place.Label || "");
             }
         } catch (error) {
             console.error("Error querying Amazon Location Service:", error);
@@ -332,7 +397,14 @@ async function initMap() {
             // Refresh session in case the user has been active for a while
             const freshSession = await fetchAuthSession();
             const freshIdToken = freshSession.tokens?.idToken?.toString() || idToken;
-            const insightsData = await fetchAreaInsights(lngLat.lat, lngLat.lng, regionLabel, freshIdToken);
+            const insightsData = await fetchAreaInsights(
+                lngLat.lat,
+                lngLat.lng,
+                regionLabel,
+                freshIdToken,
+                cityLabel,
+                stateLabel
+            );
             renderInsights(insightsData);
         } catch (err) {
             console.error("Error fetching area insights:", err);
@@ -340,5 +412,6 @@ async function initMap() {
         }
     });
 }
+
 // Initial session check handled safely with catch to clear promise warning
 checkUser().catch((err) => console.error("Session check error:", err));
