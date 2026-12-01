@@ -141,6 +141,47 @@ const WMO_WEATHER_LABELS = {
     95: "Thunderstorm",
 };
 
+function renderWeather(weather = {}, fallbackRegion = "Selected Location") {
+    if (weather.temperatureF !== null && weather.temperatureF !== undefined) {
+        const parts = [`Current Temperature: ${weather.temperatureF}°F\n`];
+
+        if (weather.windMph !== null && weather.windMph !== undefined) {
+            parts.push(`Wind Speed: ${weather.windMph} mph\n`);
+        }
+
+        if (weather.weatherCode !== null && weather.weatherCode !== undefined) {
+            const label = WMO_WEATHER_LABELS[weather.weatherCode];
+            parts.push(
+                label
+                    ? `Condition: ${label}`
+                    : `Weather Code: ${weather.weatherCode}`
+            );
+        }
+
+        weatherContentEl.textContent = parts.join(" · ");
+    } else {
+        weatherContentEl.textContent = weather.summary || "Unavailable";
+    }
+}
+
+function renderGasPrice(gas = {}, fallbackRegion = "Selected Location") {
+    if (gas.averageRegularUsd !== null && gas.averageRegularUsd !== undefined) {
+        const areaLabel = formatGasAreaLabel(gas, fallbackRegion);
+        gasContentEl.textContent = `$${Number(gas.averageRegularUsd).toFixed(2)} / gal (${areaLabel})`;
+    } else {
+        gasContentEl.textContent = gas.note || "No gas price data available yet.";
+    }
+}
+
+function renderCrimeRate(crime = {}, fallbackRegion = "Selected Location") {
+    if (crime.ratePer100k !== null && crime.ratePer100k !== undefined) {
+        crimeContentEl.textContent = `${crime.ratePer100k} per 100k (${crime.area || fallbackRegion || "Area"})`;
+    } else {
+        crimeContentEl.textContent = crime.note || "No crime rate data available yet.";
+    }
+}
+
+//deprecated
 function renderInsights(data) {
     if (areaStatusEl) {
         areaStatusEl.textContent = `Area: ${data.region || "Selected Location"}`;
@@ -185,6 +226,28 @@ function renderInsights(data) {
     }
 }
 
+
+async function fetchInsightPart(endpointPath, paramsObj, idToken) {
+    if (!apiBaseUrl) {
+        throw new Error("Missing VITE_API_BASE_URL in .env.");
+    }
+
+    const searchParams = new URLSearchParams(paramsObj);
+    const url = `${apiBaseUrl}${endpointPath}?${searchParams.toString()}`;
+
+    const headers = {};
+    if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+    }
+
+    const res = await fetch(url, { method: "GET", headers });
+    if (!res.ok) {
+        throw new Error(`${endpointPath} returned ${res.status}`);
+    }
+    return res.json();
+}
+
+//Deprecated
 async function fetchAreaInsights(lat, lng, regionLabel, idToken, cityLabel = "", stateLabel = "") {
     if (!apiBaseUrl) {
         setInsightsError("Missing VITE_API_BASE_URL in .env.");
@@ -393,23 +456,71 @@ async function initMap() {
 
         setInsightsLoading(locationName);
 
+        let token = idToken;
         try {
-            // Refresh session in case the user has been active for a while
             const freshSession = await fetchAuthSession();
-            const freshIdToken = freshSession.tokens?.idToken?.toString() || idToken;
-            const insightsData = await fetchAreaInsights(
-                lngLat.lat,
-                lngLat.lng,
-                regionLabel,
-                freshIdToken,
-                cityLabel,
-                stateLabel
-            );
-            renderInsights(insightsData);
-        } catch (err) {
-            console.error("Error fetching area insights:", err);
-            setInsightsError(`Could not load area insights: ${err.message}`);
+            token = freshSession.tokens?.idToken?.toString() || idToken;
+        } catch (sessionErr) {
+            console.warn("Could not refresh auth session, using existing token:", sessionErr);
         }
+
+        const baseParams = {
+            lat: String(lngLat.lat),
+            lng: String(lngLat.lng),
+            region: regionLabel,
+            city: cityLabel,
+            state: stateLabel,
+        };
+
+        const activeRegionLabel = regionLabel || locationName;
+        if (areaStatusEl) {
+            areaStatusEl.textContent = `Area: ${activeRegionLabel}`;
+            areaStatusEl.classList.remove('error-text');
+        }
+
+// 1. Weather (independent)
+        fetchInsightPart("/insights/weather", baseParams, token)
+            .then((data) => renderWeather(data.weather, activeRegionLabel))
+            .catch((err) => {
+                console.error("Error fetching weather:", err);
+                weatherContentEl.textContent = "Unavailable";
+            });
+
+// 2. Gas price (independent)
+        fetchInsightPart("/insights/gas", baseParams, token)
+            .then((data) => renderGasPrice(data.gasPrice, activeRegionLabel))
+            .catch((err) => {
+                console.error("Error fetching gas price:", err);
+                gasContentEl.textContent = "Unavailable";
+            });
+
+// 3. Crime rate (independent)
+        fetchInsightPart("/insights/crime", baseParams, token)
+            .then((data) => renderCrimeRate(data.crimeRate, activeRegionLabel))
+            .catch((err) => {
+                console.error("Error fetching crime rate:", err);
+                crimeContentEl.textContent = "Unavailable";
+            });
+
+
+        //deprecated
+        // try {
+        //     // Refresh session in case the user has been active for a while
+        //     const freshSession = await fetchAuthSession();
+        //     const freshIdToken = freshSession.tokens?.idToken?.toString() || idToken;
+        //     const insightsData = await fetchAreaInsights(
+        //         lngLat.lat,
+        //         lngLat.lng,
+        //         regionLabel,
+        //         freshIdToken,
+        //         cityLabel,
+        //         stateLabel
+        //     );
+        //     renderInsights(insightsData);
+        // } catch (err) {
+        //     console.error("Error fetching area insights:", err);
+        //     setInsightsError(`Could not load area insights: ${err.message}`);
+        // }
     });
 }
 
